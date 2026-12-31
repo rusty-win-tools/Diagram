@@ -1,0 +1,9 @@
+#[path = r"..\..\..\src\board.rs"]
+pub mod board;
+pub mod drawing;
+#[path = r"..\..\..\src\editor.rs"]
+pub mod editor;
+#[path = r"..\..\..\src\files.rs"]
+pub mod files;
+#[path = r"..\..\..\src\templates.rs"]
+pub mod templates;
