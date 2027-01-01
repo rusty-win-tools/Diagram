@@ -27,24 +27,22 @@ public sealed partial class MainWindow
     private readonly Grid paper = new() { Background = new SolidColorBrush(Colors.White) };
     private readonly Canvas world = new(), overlay = new() { IsHitTestVisible = false };
     private readonly CompositeTransform view = new();
-    private readonly StackPanel inspector = new() { Spacing = 10 };
+    private readonly StackPanel inspector = new() { Spacing = 8 };
     private readonly ScrollViewer inspectorView = new();
-    private readonly StackPanel templates = new() { Spacing = 8 };
+    private readonly ContentControl editActions = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
+    private readonly StackPanel templates = new() { Spacing = 12 };
     private readonly ComboBox tool = new(), addKind = new(), objects = new();
-    private readonly CheckBox snap = new() { Content = "Snap to 20", IsChecked = true };
+    private readonly CheckBox snap = new() { Content = "Snap to 20", IsChecked = true, MinWidth = 0 };
     private readonly ProgressRing progress = new() { Width = 36, Height = 36, IsHitTestVisible = false };
-    private readonly TextBlock file = Caption("Opening canvas…"), summary = Caption("");
+    private readonly TextBlock file = Caption("Opening canvas…"), summary = Heading("");
+    private readonly TextBlock shapeCount = RustyUi.Cell("", true), linkCount = RustyUi.Cell("", true), strokeCount = RustyUi.Cell("", true);
     private readonly TextBlock location = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly ComboBox png = new() { Header = "PNG resolution", ItemsSource = new[] { "1×", "2×", "3×", "4×" }, SelectedIndex = 1 };
     private readonly TextBlock exportSize = Caption("");
-    private readonly Button zoomText = new() { Content = "100%" };
-    private readonly TextBlock hint = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock empty = new()
-    {
-        Text = "Place a shape here or open a template", Foreground = new SolidColorBrush(Colors.SlateGray),
-        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        IsHitTestVisible = false, TextWrapping = TextWrapping.Wrap, Margin = new(18)
-    };
+    private readonly Button zoomText = new() { Content = "100%", MinWidth = 68 };
+    private readonly TextBlock hint = Caption("");
+    private readonly Border empty = RustyUi.Empty("\uE929", "Blank drawing",
+        "Choose Add shape and click to place it, draw with the pen, or start from Templates.");
     private readonly Button undo = IconButton("\uE7A7", "Undo"), redo = IconButton("\uE7A6", "Redo");
     private readonly TextBox penColor = new() { Header = "Pen color", Text = "#1A529E", MaxLength = 7 };
     private readonly NumberBox penWidth = Amount("Pen width", 3, 1, 32);
@@ -64,15 +62,15 @@ public sealed partial class MainWindow
     private double scale = 1;
     private Figure? Selection => drawing?.Figures.FirstOrDefault(f => f.Id == selected);
 
-    private static StackPanel Strip(params UIElement[] controls)
-    {
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var control in controls) strip.Children.Add(control);
-        return strip;
-    }
-
     private static NumberBox Amount(string title, double value, double min, double max) =>
         new() { Header = title, Minimum = min, Maximum = max, Value = value, MinWidth = 80 };
+
+    private static TextBlock Note(string text)
+    {
+        var note = Caption(text);
+        note.TextWrapping = TextWrapping.Wrap;
+        return note;
+    }
 
     private static Button Click(string text, Action action)
     {
@@ -112,17 +110,30 @@ public sealed partial class MainWindow
             Details();
         };
         tool.SelectedIndex = 1;
-        var toolbar = Strip(tool, addKind, ArrangeMenu(), Click("−", () => Zoom(1 / 1.2, Center)), zoomText,
-            Click("+", () => Zoom(1.2, Center)), Click("Fit", Fit), gridLines, snap, showDetails);
-        zoomText.VerticalAlignment = VerticalAlignment.Center;
-        page.Children.Add(new ScrollViewer
+        ToolTipService.SetToolTip(tool, "Select (V), add a shape, connect (C), draw (P) or pan");
+        var zoomOut = IconButton("\uE71F", "Zoom out");
+        var zoomIn = IconButton("\uE710", "Zoom in");
+        zoomOut.Click += (_, _) => Zoom(1 / 1.2, Center);
+        zoomIn.Click += (_, _) => Zoom(1.2, Center);
+        var zoom = new StackPanel
         {
-            Content = toolbar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled
-        });
-        var body = new Grid { ColumnSpacing = 12 };
+            Orientation = Orientation.Horizontal, Spacing = 4,
+            Children = { zoomOut, zoomText, zoomIn, Click("Fit", Fit) }
+        };
+        var toolbar = RustyUi.Inset(RustyUi.Toolbar(tool, addKind, ArrangeMenu(), zoom, gridLines, snap, showDetails));
+        toolbar.Padding = new(8, 6, 8, 6);
+        page.Children.Add(toolbar);
+        var body = new Grid();
         body.ColumnDefinitions.Add(new());
         body.ColumnDefinitions.Add(detailsColumn);
+        body.RowDefinitions.Add(new());
+        body.RowDefinitions.Add(new() { Height = new GridLength(0) });
+        empty.RequestedTheme = ElementTheme.Light;
+        empty.IsHitTestVisible = false;
+        empty.VerticalAlignment = VerticalAlignment.Center;
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        empty.MaxWidth = 340;
+        empty.Margin = new(16);
         paper.Children.Add(gridLayer);
         paper.Children.Add(new Grid { RenderTransform = view, Children = { world, overlay } });
         paper.Children.Add(empty);
@@ -147,7 +158,8 @@ public sealed partial class MainWindow
         };
         canvasFocus.Content = paper;
         body.Children.Add(canvasFocus);
-        objects.Header = "Objects";
+        AutomationProperties.SetName(objects, "Select an object");
+        objects.PlaceholderText = "Select an object";
         objects.HorizontalAlignment = HorizontalAlignment.Stretch;
         objects.SelectionChanged += (_, _) =>
         {
@@ -162,57 +174,87 @@ public sealed partial class MainWindow
             }
             Select(drawing.Figures[objects.SelectedIndex].Id);
         };
-        var details = new StackPanel { Spacing = 10, Children = { Heading("Details"), objects, inspector } };
-        inspectorView.Content = details;
-        var card = Card(inspectorView);
+        inspectorView.Content = new StackPanel { Spacing = 10, Padding = new(0, 0, 6, 0), Children = { objects, inspector } };
+        var details = new Grid { Children = { inspectorView, editActions } };
+        details.RowDefinitions.Add(new());
+        details.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Grid.SetRow(editActions, 1);
+        var card = Card(details);
+        card.Padding = new(12);
+        void DockDetails(double width)
+        {
+            bool visible = showDetails.IsChecked == true;
+            bool below = visible && width < 600;
+            card.Visibility = ShowIf(visible);
+            detailsColumn.Width = new GridLength(visible && !below ? Math.Clamp(width * .31, 256, 310) : 0);
+            body.RowDefinitions[1].Height = below ? new GridLength(.85, GridUnitType.Star) : new GridLength(0);
+            body.ColumnSpacing = visible && !below ? 12 : 0;
+            body.RowSpacing = below ? 10 : 0;
+            Grid.SetColumn(card, below ? 0 : 1);
+            Grid.SetRow(card, below ? 1 : 0);
+        }
         showDetails.Click += (_, _) =>
         {
             if (Unapplied) { showDetails.IsChecked = true; Notify(ApplyHint); return; }
-            card.Visibility = ShowIf(showDetails.IsChecked == true);
-            detailsColumn.Width = new GridLength(showDetails.IsChecked == true ? 240 : 0);
+            DockDetails(body.ActualWidth);
         };
-        reveal = () => { showDetails.IsChecked = true; card.Visibility = Visibility.Visible; detailsColumn.Width = new GridLength(240); };
-        card.Padding = new(12);
+        reveal = () => { showDetails.IsChecked = true; DockDetails(body.ActualWidth); };
+        body.SizeChanged += (_, e) => DockDetails(e.NewSize.Width);
         Grid.SetColumn(card, 1);
         body.Children.Add(card);
         Grid.SetRow(body, 1);
         page.Children.Add(body);
+        hint.TextWrapping = TextWrapping.Wrap;
         Grid.SetRow(hint, 2);
         page.Children.Add(hint);
         undo.Click += async (_, _) => await GuardAsync(() => History(false));
         redo.Click += async (_, _) => await GuardAsync(() => History(true));
-        file.MaxWidth = 175;
+        file.MaxWidth = 170;
+        file.TextWrapping = TextWrapping.NoWrap;
         file.VerticalAlignment = VerticalAlignment.Center;
-        AddPage("Canvas", "\uE929", page, EnsureDrawing, Strip(file, undo, redo,
+        AddPage("Canvas", "\uE929", page, EnsureDrawing, RustyUi.Toolbar(file, undo, redo,
             ActionButton("Open", Open), ActionButton("Save", SaveCurrent, true)));
 
         AddPage("Templates", "\uE8A9", new ScrollViewer { Content = templates }, LoadTemplates);
         png.SelectionChanged += (_, _) => DescribeExport();
-        var projects = new StackPanel { Spacing = 16 };
-        projects.Children.Add(Card(new StackPanel
+        exportSize.TextWrapping = summary.TextWrapping = TextWrapping.Wrap;
+        exportSize.VerticalAlignment = VerticalAlignment.Bottom;
+        exportSize.Margin = new(0, 0, 0, 6);
+        var project = Card(new StackPanel
         {
-            Spacing = 10,
+            Spacing = 12,
             Children =
             {
-                Heading("Your drawing"), summary, location,
-                new TextBlock { Text = "Save a .diagram file before closing. Exports are not editable projects.", TextWrapping = TextWrapping.Wrap },
-                Strip(ActionButton("New", () => NewDrawing(0)), ActionButton("Open project", Open),
-                    ActionButton("Save", SaveCurrent), ActionButton("Save as", () => Save("diagram"), true))
+                summary, location,
+                RustyUi.Inset(new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        RustyUi.Cells((Caption("Shapes"), 2), (shapeCount, 1)),
+                        RustyUi.Cells((Caption("Connectors"), 2), (linkCount, 1)),
+                        RustyUi.Cells((Caption("Ink strokes"), 2), (strokeCount, 1))
+                    }
+                }),
+                Note("Save a .diagram project to keep editing. Image exports can’t be reopened as projects."),
+                RustyUi.Toolbar(ActionButton("Save", SaveCurrent, true), ActionButton("Save as", () => Save("diagram")),
+                    ActionButton("Open project", Open), ActionButton("New", () => NewDrawing(0)))
             }
-        }));
-        projects.Children.Add(Card(new StackPanel
+        });
+        var export = Card(new StackPanel
         {
-            Spacing = 10,
+            Spacing = 12,
             Children =
             {
                 Heading("Export artwork"),
-                Caption("Whole drawing on white with a 24-unit border. Grid lines and selection handles are not included."),
-                png, exportSize,
-                Strip(ActionButton("Export PNG", () => Save("png", png.SelectedIndex + 1)), ActionButton("Export SVG", () => Save("svg"))),
-                Caption("PNG supports 8,192 pixels per side and 32 megapixels. Use SVG for larger drawings or scalable shapes and text.")
+                Note("Whole drawing on white with a 24-unit border. Grid lines and selection handles are not included."),
+                RustyUi.Cells((png, 1), (exportSize, 1.65)),
+                RustyUi.Toolbar(ActionButton("Export PNG", () => Save("png", png.SelectedIndex + 1)),
+                    ActionButton("Export SVG", () => Save("svg"))),
+                Note("PNG supports 8,192 pixels per side and 32 megapixels. Use SVG for larger drawings or scalable text and shapes.")
             }
-        }));
-        AddPage("Project & export", "\uE8B7", new ScrollViewer { Content = projects }, EnsureDrawing);
+        });
+        AddPage("Project & export", "\uE8B7", new ScrollViewer { Content = RustyUi.Pair(project, export, 700) }, EnsureDrawing);
     }
 
     private Task EnsureDrawing() => drawing == null && !busy ? Change(new { op = "state" }, true) : Task.CompletedTask;
@@ -224,7 +266,7 @@ public sealed partial class MainWindow
         busy = progress.IsActive = true;
         StopPreviewRequests();
         objects.IsEnabled = tool.IsEnabled = false;
-        inspectorView.IsEnabled = false;
+        inspectorView.IsEnabled = editActions.IsEnabled = false;
         try
         {
             var state = (await CallAsync(request)).Deserialize<Drawing>(drawingOptions)
@@ -236,7 +278,10 @@ public sealed partial class MainWindow
             }
             drawing = state;
             file.Text = (state.Dirty ? "● " : "") + state.Name;
-            summary.Text = $"{file.Text}   ·   {state.Nodes.Length} shapes   ·   {state.Links.Length} links   ·   {state.Ink.Length} strokes";
+            summary.Text = state.Dirty ? $"{state.Name} • Unsaved" : state.Name;
+            shapeCount.Text = state.Nodes.Length.ToString("N0");
+            linkCount.Text = state.Links.Length.ToString("N0");
+            strokeCount.Text = state.Ink.Length.ToString("N0");
             location.Text = state.Destination ?? "Save as a new project to choose a location.";
             ToolTipService.SetToolTip(file, state.Destination ?? state.Name);
             DescribeExport();
@@ -260,7 +305,8 @@ public sealed partial class MainWindow
         finally
         {
             busy = progress.IsActive = false;
-            objects.IsEnabled = tool.IsEnabled = inspectorView.IsEnabled = true;
+            editActions.IsEnabled = inspectorView.IsEnabled = tool.IsEnabled = true;
+            objects.IsEnabled = drawing?.Figures.Length > 0;
         }
     }
 
@@ -382,6 +428,7 @@ public sealed partial class MainWindow
         editLabel = null;
         applyFields = null;
         inspector.Children.Clear();
+        editActions.Content = null;
         if (inspectorView.IsLoaded) inspectorView.ChangeView(null, 0, null, true);
         filling = true;
         objects.SelectedIndex = drawing == null ? -1 : Array.FindIndex(drawing.Figures, f => f.Id == selected);
@@ -397,6 +444,7 @@ public sealed partial class MainWindow
         };
         if (tool.SelectedIndex == 3)
         {
+            inspector.Children.Add(Label("Pen"));
             inspector.Children.Add(penColor);
             inspector.Children.Add(Palette(penColor));
             inspector.Children.Add(penWidthPanel ??= WidthSlider(penWidth));
@@ -404,6 +452,7 @@ public sealed partial class MainWindow
         }
         if (tool.SelectedIndex == 2)
         {
+            inspector.Children.Add(Label(connectFrom == 0 ? "Connector" : $"From #{connectFrom}"));
             inspector.Children.Add(drawArrow);
             inspector.Children.Add(drawElbow);
             return;
@@ -420,8 +469,17 @@ public sealed partial class MainWindow
             if (drawing?.Paste == true) inspector.Children.Add(ActionButton("Paste copy", Paste));
             inspector.Children.Add(Label("Shape library"));
             if (drawing != null)
-                foreach (var (shape, index) in drawing.Kinds.Select((shape, i) => (shape, i)))
-                    inspector.Children.Add(Click(shape.Title, () => { addKind.SelectedIndex = index; tool.SelectedIndex = 1; }));
+            {
+                inspector.Children.Add(RustyUi.Tiles(drawing.Kinds.Select((shape, index) =>
+                {
+                    var button = Click(shape.Title, () => { addKind.SelectedIndex = index; tool.SelectedIndex = 1; });
+                    button.Content = new TextBlock { Text = shape.Title, TextWrapping = TextWrapping.Wrap };
+                    button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    button.Padding = new(5, 6, 5, 6);
+                    AutomationProperties.SetName(button, $"Place {shape.Title}");
+                    return button;
+                }), 102, 2));
+            }
             inspector.Children.Add(Click("Templates", () => GoTo(1)));
             return;
         }
@@ -449,14 +507,13 @@ public sealed partial class MainWindow
             var font = Amount("Font size", node.Font, 8, 80);
             var width = Amount("Width", current.Rect[2], 52, 3000);
             var height = Amount("Height", current.Rect[3], 32, 3000);
-            width.Width = height.Width = 90;
+            kind.HorizontalAlignment = HorizontalAlignment.Stretch;
             var fill = new TextBox { Header = "Fill", Text = Hex(node.Fill), MaxLength = 7 };
             pending = () => TextChanged() || fill.Text != Hex(node.Fill) || font.Value != node.Font ||
                 width.Value != current.Rect[2] || height.Value != current.Rect[3] ||
                 kind.SelectedIndex < 0 || kinds[kind.SelectedIndex].Name != node.Kind;
-            inspector.Children.Add(kind);
-            inspector.Children.Add(Strip(width, height));
-            inspector.Children.Add(font);
+            inspector.Children.Add(RustyUi.Cells((kind, 1.55), (font, 1)));
+            inspector.Children.Add(RustyUi.Cells((width, 1), (height, 1)));
             var swatches = Palette(fill);
             void ShowFill()
             {
@@ -475,7 +532,7 @@ public sealed partial class MainWindow
                 text = label.Text.ReplaceLineEndings("\n"), font = Value(font), width = Value(width), height = Value(height),
                 fill = Rgb(fill), color = Rgb(color)
             }, label, kind, font, width, height, fill, color);
-            inspector.Children.Add(Strip(ActionButton("To front", () => Change(new { op = "layer", id, front = true })),
+            inspector.Children.Add(RustyUi.Toolbar(ActionButton("To front", () => Change(new { op = "layer", id, front = true })),
                 ActionButton("To back", () => Change(new { op = "layer", id, front = false }))));
         }
         else if (link != null)
@@ -504,7 +561,6 @@ public sealed partial class MainWindow
             inspector.Children.Add(WidthSlider(width));
             EditFields(() => new { op = "ink", id, width = Value(width), color = Rgb(color) }, width, color);
         }
-        inspector.Children.Add(Click("Reset fields", Details));
         SelectionActions();
     }
 
@@ -534,6 +590,7 @@ public sealed partial class MainWindow
         view.TranslateX = x;
         view.TranslateY = y;
         zoomText.Content = $"{scale * 100:0.#}%";
+        AutomationProperties.SetName(zoomText, $"Zoom {zoomText.Content}. Reset to 100%");
         PaintGrid();
         Mark();
     }

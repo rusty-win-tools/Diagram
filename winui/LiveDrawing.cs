@@ -49,7 +49,7 @@ public sealed partial class MainWindow
                 hint.Text = unchanged;
                 return;
             }
-            hint.Text = "Previewing details. Ctrl+Enter applies them as one edit. Reset fields cancels.";
+            hint.Text = "Previewing details. Press Ctrl+Enter to apply them as one edit, or choose Reset to cancel.";
             try { PreviewFigures(command()); }
             catch (InvalidOperationException error) { hint.Text = error.Message; }
         }
@@ -69,7 +69,11 @@ public sealed partial class MainWindow
             canvasFocus.Focus(FocusState.Programmatic);
             await Change(command(), replaceFields: true);
         };
-        inspector.Children.Add(ActionButton("Apply changes", applyFields, true));
+        var apply = ActionButton("Apply changes", applyFields, true);
+        ToolTipService.SetToolTip(apply, "Apply changes (Ctrl+Enter)");
+        var actions = RustyUi.Toolbar(apply, Click("Reset", Details));
+        actions.Margin = new(0, 8, 0, 0);
+        editActions.Content = actions;
     }
 
     private void StopPreviewRequests()

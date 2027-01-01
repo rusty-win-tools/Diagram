@@ -19,7 +19,7 @@ namespace RustyPreview;
 public sealed partial class MainWindow
 {
     private readonly Canvas gridLayer = new() { IsHitTestVisible = false };
-    private readonly CheckBox gridLines = new() { Content = "Grid", IsChecked = true };
+    private readonly CheckBox gridLines = new() { Content = "Grid", IsChecked = true, MinWidth = 0 };
     private readonly CheckBox drawArrow = new() { Content = "Arrowhead", IsChecked = true }, drawElbow = new() { Content = "Right angles" };
     private readonly ToggleButton showDetails = new() { Content = "Details", IsChecked = true };
     private readonly ColumnDefinition detailsColumn = new() { Width = new GridLength(240) };
@@ -41,12 +41,13 @@ public sealed partial class MainWindow
         {
             var gallery = (await CallAsync(new { op = "templates" })).Deserialize<Template[]>(drawingOptions)
                 ?? throw new InvalidOperationException("Templates unavailable.");
-            templates.Children.Add(Caption("Start a new editable drawing. Your current project file stays on disk."));
+            templates.Children.Add(Note("Choose a template to start a new editable drawing. Your current file stays on disk."));
+            var choices = new List<FrameworkElement>();
             foreach (var (item, index) in gallery.Select((item, index) => (item, index)))
             {
                 var thumbnail = new Canvas
                 {
-                    Width = 184, Height = 110, Background = new SolidColorBrush(Colors.White),
+                    Width = 264, Height = 150, Background = new SolidColorBrush(Colors.White),
                     IsHitTestVisible = false
                 };
                 if (item.Bounds is double[] bounds)
@@ -69,15 +70,25 @@ public sealed partial class MainWindow
                     }
                     thumbnail.Children.Add(sample);
                 }
-                var preview = ActionButton("", () => NewDrawing(index));
-                preview.Content = thumbnail;
-                preview.Padding = new(2);
-                AutomationProperties.SetName(preview, $"Start with {item.Title}");
-                var title = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-                title.Children.Add(Label(item.Title));
-                title.Children.Add(Caption(item.Description));
-                templates.Children.Add(Card(Row(preview, title, ActionButton("Use template", () => NewDrawing(index)))));
+                FrameworkElement image = item.Bounds == null
+                    ? RustyUi.Inset(new FontIcon { Glyph = "\uE710", FontSize = 30 })
+                    : new Viewbox { Child = thumbnail };
+                image.Height = 144;
+                var start = ActionButton("", () => NewDrawing(index));
+                start.Padding = new(12);
+                start.HorizontalAlignment = start.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                start.VerticalAlignment = VerticalAlignment.Stretch;
+                start.VerticalContentAlignment = VerticalAlignment.Top;
+                start.Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children = { image, Label(item.Title), Note(item.Description) }
+                };
+                AutomationProperties.SetName(start, $"Start with {item.Title}. {item.Description}");
+                ToolTipService.SetToolTip(start, $"Use {item.Title}");
+                choices.Add(start);
             }
+            templates.Children.Add(RustyUi.Tiles(choices, 258, 4));
         }
         finally { loadingTemplates = false; }
     }
@@ -241,10 +252,14 @@ public sealed partial class MainWindow
 
     private void SelectionActions()
     {
-        inspector.Children.Add(Strip(ActionButton("Copy", () => Group("copy")),
-            ActionButton("Duplicate", () => Group("duplicate"))));
-        if (drawing?.Paste == true) inspector.Children.Add(ActionButton("Paste copy", Paste));
-        inspector.Children.Add(ActionButton("Delete", () => Group("delete")));
+        var actions = new List<UIElement>
+        {
+            ActionButton("Copy", () => Group("copy")),
+            ActionButton("Duplicate", () => Group("duplicate"))
+        };
+        if (drawing?.Paste == true) actions.Add(ActionButton("Paste copy", Paste));
+        actions.Add(ActionButton("Delete", () => Group("delete")));
+        inspector.Children.Add(RustyUi.Toolbar([.. actions]));
     }
 
     private DropDownButton ArrangeMenu()
